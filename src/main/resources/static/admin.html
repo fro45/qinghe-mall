@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>运营后台 · 青禾优选</title>
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body class="admin-body">
+  <div id="admin-login" class="login-admin" hidden>
+    <div class="panel auth-card">
+      <h2>青禾优选运营后台</h2>
+      <form class="form" id="admin-login-form" novalidate>
+        <label>管理员账号<input name="account" value="admin" required /></label>
+        <label>密码<input name="password" type="password" required /></label>
+        <button class="btn" type="submit">登录后台</button>
+      </form>
+      <p class="hint">演示管理员：admin / Admin@2026<br><a href="/index.html">返回顾客前台</a></p>
+    </div>
+  </div>
+
+  <div id="admin-app" class="admin-shell" hidden>
+    <aside class="admin-side">
+      <h1>青禾优选</h1>
+      <p>运营工作台</p>
+      <button data-view="dashboard" class="active">工作台</button>
+      <button data-view="products">商品管理</button>
+      <button data-view="orders">订单管理</button>
+      <button data-view="members">会员列表</button>
+      <button data-view="coupons">优惠券</button>
+      <button data-view="categories">分类管理</button>
+      <button id="admin-logout">退出登录</button>
+    </aside>
+    <main class="admin-main">
+      <div class="toolbar">
+        <div><h2 id="view-title">工作台</h2><div class="hint" id="view-sub">今日经营概况</div></div>
+        <div id="toolbar-actions"></div>
+      </div>
+      <div id="view-root"></div>
+    </main>
+  </div>
+
+  <div class="modal-mask" id="modal">
+    <div class="modal">
+      <h3 id="modal-title">编辑</h3>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="/js/api.js"></script>
+  <script>
+    const titles = {
+      dashboard: ["工作台", "今日经营概况"],
+      products: ["商品管理", "新增、编辑、上下架与库存"],
+      orders: ["订单管理", "按状态筛选并安排发货"],
+      members: ["会员列表", "已注册顾客"],
+      coupons: ["优惠券", "创建满减券，启用或停用"],
+      categories: ["分类管理", "维护前台分类"]
+    };
+    let current = "dashboard";
+    let categoriesCache = [];
+
+    function showLogin() {
+      document.getElementById("admin-login").hidden = false;
+      document.getElementById("admin-app").hidden = true;
+    }
+    function showApp() {
+      document.getElementById("admin-login").hidden = true;
+      document.getElementById("admin-app").hidden = false;
+    }
+    function openModal(title, html) {
+      document.getElementById("modal-title").textContent = title;
+      document.getElementById("modal-body").innerHTML = html;
+      document.getElementById("modal").classList.add("show");
+    }
+    function closeModal() { document.getElementById("modal").classList.remove("show"); }
+
+    async function ensureAdmin() {
+      try {
+        const me = await Qinghe.get("/api/auth/me");
+        if (me.role !== "ADMIN") { showLogin(); return false; }
+        showApp();
+        return true;
+      } catch (e) { showLogin(); return false; }
+    }
+
+    async function loadView(view) {
+      current = view;
+      document.querySelectorAll(".admin-side button[data-view]").forEach(btn => btn.classList.toggle("active", btn.dataset.view === view));
+      document.getElementById("view-title").textContent = titles[view][0];
+      document.getElementById("view-sub").textContent = titles[view][1];
+      document.getElementById("toolbar-actions").innerHTML = "";
+      const root = document.getElementById("view-root");
+      root.innerHTML = `<div class="empty">正在加载...</div>`;
+      try {
+        if (view === "dashboard") await renderDashboard(root);
+        if (view === "products") await renderProducts(root);
+        if (view === "orders") await renderOrders(root);
+        if (view === "members") await renderMembers(root);
+        if (view === "coupons") await renderCoupons(root);
+        if (view === "categories") await renderCategories(root);
+      } catch (err) {
+        if (err.status === 401 || err.status === 403) showLogin();
+        else root.innerHTML = `<div class="empty">${err.message}</div>`;
+      }
+    }
+
+    async function renderDashboard(root) {
+      const data = await Qinghe.get("/api/admin/dashboard");
+      root.innerHTML = `<div class="stats">
+        <div class="stat"><span>今日订单数</span><strong>${data.todayOrderCount}</strong></div>
+        <div class="stat"><span>今日销售额</span><strong>${Qinghe.money(data.todaySales)}</strong></div>
+        <div class="stat"><span>待发货</span><strong>${data.pendingShipCount}</strong></div>
+        <div class="stat"><span>低库存商品</span><strong>${data.lowStockCount}</strong></div>
+      </div>
+      <div class="table-card">
+        <h3>低库存提醒</h3>
+        ${data.lowStockProducts.length ? `<table class="table"><thead><tr><th>商品</th><th>分类</th><th>库存</th><th>售价</th></tr></thead><tbody>
+          ${data.lowStockProducts.map(p => `<tr><td><div class="line-product">${Qinghe.cover(p, false)}<div>${Qinghe.escape(p.name)}</div></div></td><td>${Qinghe.escape(p.categoryName)}</td><td>${p.stock}</td><td>${Qinghe.money(p.price)}</td></tr>`).join("")}
+        </tbody></table>` : `<div class="empty">当前没有低库存商品</div>`}
+      </div>`;
+    }
+
+    async function renderProducts(root) {
+      categoriesCache = await Qinghe.get("/api/admin/categories");
+      const list = await Qinghe.get("/api/admin/products");
+      document.getElementById("toolbar-actions").innerHTML = `<button class="btn" id="new-product">新增商品</button>`;
+      document.getElementById("new-product").onclick = () => editProduct();
+      root.innerHTML = `<div class="table-card"><table class="table">
+        <thead><tr><th>商品</th><th>分类</th><th>售价</th><th>库存</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody>${list.map(p => `<tr>
+          <td><div class="line-product">${Qinghe.cover(p, false)}<div>${Qinghe.escape(p.name)}<div class="hint">${Qinghe.escape(p.subtitle || "")}</div></div></div></td>
+          <td>${Qinghe.escape(p.categoryName)}</td>
+          <td>${Qinghe.money(p.price)}</td>
+          <td>${p.stock}</td>
+          <td>${p.onSale ? "在售" : "已下架"}</td>
+          <td>
+            <button class="ghost" data-edit="${p.id}">编辑</button>
+            <button class="ghost" data-sale="${p.id}" data-onsale="${p.onSale}">${p.onSale ? "下架" : "上架"}</button>
+          </td>
+        </tr>`).join("")}</tbody></table></div>`;
+      root.querySelectorAll("[data-edit]").forEach(btn => btn.onclick = () => editProduct(list.find(p => p.id == btn.dataset.edit)));
+      root.querySelectorAll("[data-sale]").forEach(btn => btn.onclick = async () => {
+        await Qinghe.post(`/api/admin/products/${btn.dataset.sale}/sale`, { onSale: btn.dataset.onsale !== "true" });
+        Qinghe.toast("商品状态已更新");
+        loadView("products");
+      });
+    }
+
+    function editProduct(product) {
+      const p = product || { categoryId: categoriesCache[0] && categoriesCache[0].id, stock: 0, featured: false, onSale: true, coverTone: "#2f6b50" };
+      openModal(product ? "编辑商品" : "新增商品", `<form class="admin-form" id="product-form">
+        <label>分类<select name="categoryId">${categoriesCache.map(c => `<option value="${c.id}" ${c.id == p.categoryId ? "selected" : ""}>${Qinghe.escape(c.name)}</option>`).join("")}</select></label>
+        <label>名称<input name="name" required value="${Qinghe.escape(p.name || "")}" /></label>
+        <label>副标题<input name="subtitle" value="${Qinghe.escape(p.subtitle || "")}" /></label>
+        <label>售价<input name="price" type="number" step="0.01" required value="${p.price || ""}" /></label>
+        <label>划线价<input name="originalPrice" type="number" step="0.01" value="${p.originalPrice || ""}" /></label>
+        <label>库存<input name="stock" type="number" required value="${p.stock ?? 0}" /></label>
+        <label>规格<input name="spec" value="${Qinghe.escape(p.spec || "")}" /></label>
+        <label>封面色<input name="coverTone" value="${Qinghe.escape(p.coverTone || "#2f6b50")}" /></label>
+        <div class="full hint">${Qinghe.imageOf(p) ? "该商品会显示内置商品图。" : "未匹配到内置商品图时，前台和后台会显示“暂无图片”。演示种子商品按名称自动配图，无需删库。"}</div>
+        <label class="full">介绍<textarea name="description" rows="3">${Qinghe.escape(p.description || "")}</textarea></label>
+        <label>推荐<select name="featured"><option value="false">否</option><option value="true" ${p.featured ? "selected" : ""}>是</option></select></label>
+        <label>上架<select name="onSale"><option value="true" ${p.onSale !== false ? "selected" : ""}>在售</option><option value="false" ${p.onSale === false ? "selected" : ""}>下架</option></select></label>
+        <div class="full" style="display:flex;gap:8px;justify-content:flex-end;">
+          <button type="button" class="ghost" onclick="closeModal()">取消</button>
+          <button class="btn" type="submit">保存</button>
+        </div>
+      </form>`);
+      document.getElementById("product-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const raw = Object.fromEntries(new FormData(e.target).entries());
+        const payload = {
+          categoryId: Number(raw.categoryId),
+          name: raw.name,
+          subtitle: raw.subtitle,
+          price: raw.price,
+          originalPrice: raw.originalPrice || null,
+          stock: Number(raw.stock),
+          spec: raw.spec,
+          description: raw.description,
+          coverTone: raw.coverTone,
+          featured: raw.featured === "true",
+          onSale: raw.onSale === "true"
+        };
+        try {
+          if (product) await Qinghe.put("/api/admin/products/" + product.id, payload);
+          else await Qinghe.post("/api/admin/products", payload);
+          closeModal();
+          Qinghe.toast("商品已保存");
+          loadView("products");
+        } catch (err) { Qinghe.toast(err.message); }
+      };
+    }
+
+    async function renderOrders(root, status = "ALL") {
+      document.getElementById("toolbar-actions").innerHTML = `<select id="order-status">
+        <option value="ALL">全部状态</option>
+        <option value="PENDING_PAY">待支付</option>
+        <option value="PAID">已支付/待发货</option>
+        <option value="SHIPPED">已发货</option>
+        <option value="COMPLETED">已完成</option>
+        <option value="CANCELLED">已取消</option>
+      </select>`;
+      const select = document.getElementById("order-status");
+      select.value = status;
+      select.onchange = () => renderOrders(root, select.value);
+      const list = await Qinghe.get("/api/admin/orders?status=" + status);
+      if (!list.length) { root.innerHTML = `<div class="empty">该状态下暂无订单</div>`; return; }
+      root.innerHTML = `<div class="table-card"><table class="table">
+        <thead><tr><th>订单</th><th>顾客</th><th>金额</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody>${list.map(o => `<tr>
+          <td>${Qinghe.escape(o.orderNo)}<div class="hint">${o.items.map(i => Qinghe.escape(i.productName) + "×" + i.quantity).join("，")}</div></td>
+          <td>${Qinghe.escape(o.customerName || "")}<div class="hint">${Qinghe.escape(o.receiverName)} ${Qinghe.escape(o.receiverPhone)}</div></td>
+          <td>${Qinghe.money(o.payAmount)}</td>
+          <td><span class="status ${o.status}">${o.statusLabel}</span></td>
+          <td>${o.status === "PAID" ? `<button class="btn" data-ship="${o.id}">发货</button>` : (o.logisticsCompany ? `${Qinghe.escape(o.logisticsCompany)} ${Qinghe.escape(o.trackingNo || "")}` : "-")}</td>
+        </tr>`).join("")}</tbody></table></div>`;
+      root.querySelectorAll("[data-ship]").forEach(btn => btn.onclick = () => shipOrder(btn.dataset.ship));
+    }
+
+    function shipOrder(id) {
+      openModal("填写物流信息", `<form class="form" id="ship-form" novalidate>
+        <label>物流公司<input name="logisticsCompany" required placeholder="如 顺丰速运" /></label>
+        <label>运单号<input name="trackingNo" required placeholder="请填写运单号" /></label>
+        <button class="btn" type="submit">确认发货</button>
+      </form>`);
+      document.getElementById("ship-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const payload = Object.fromEntries(new FormData(e.target).entries());
+        if (!payload.logisticsCompany.trim() || !payload.trackingNo.trim()) {
+          Qinghe.toast("请填写物流公司和运单号");
+          return;
+        }
+        try {
+          await Qinghe.post("/api/admin/orders/" + id + "/ship", payload);
+          closeModal();
+          Qinghe.toast("已发货");
+          loadView("orders");
+        } catch (err) { Qinghe.toast(err.message); }
+      };
+    }
+
+    async function renderMembers(root) {
+      const list = await Qinghe.get("/api/admin/members");
+      root.innerHTML = list.length ? `<div class="table-card"><table class="table">
+        <thead><tr><th>昵称</th><th>手机号</th><th>注册时间</th></tr></thead>
+        <tbody>${list.map(m => `<tr><td>${Qinghe.escape(m.nickname)}</td><td>${Qinghe.escape(m.phone || m.account)}</td><td>${(m.createdAt || "").replace("T", " ").slice(0, 19)}</td></tr>`).join("")}</tbody>
+      </table></div>` : `<div class="empty">暂无会员</div>`;
+    }
+
+    async function renderCoupons(root) {
+      const list = await Qinghe.get("/api/admin/coupons");
+      document.getElementById("toolbar-actions").innerHTML = `<button class="btn" id="new-coupon">创建满减券</button>`;
+      document.getElementById("new-coupon").onclick = () => {
+        openModal("创建满减券", `<form class="form" id="coupon-form">
+          <label>名称<input name="name" required placeholder="如 满99减10" /></label>
+          <label>使用门槛<input name="minAmount" type="number" step="0.01" required /></label>
+          <label>减免金额<input name="discountAmount" type="number" step="0.01" required /></label>
+          <button class="btn" type="submit">创建</button>
+        </form>`);
+        document.getElementById("coupon-form").onsubmit = async (e) => {
+          e.preventDefault();
+          const payload = Object.fromEntries(new FormData(e.target).entries());
+          try {
+            await Qinghe.post("/api/admin/coupons", payload);
+            closeModal();
+            Qinghe.toast("优惠券已创建");
+            loadView("coupons");
+          } catch (err) { Qinghe.toast(err.message); }
+        };
+      };
+      root.innerHTML = `<div class="table-card"><table class="table">
+        <thead><tr><th>名称</th><th>门槛</th><th>减免</th><th>状态</th><th></th></tr></thead>
+        <tbody>${list.map(c => `<tr>
+          <td>${Qinghe.escape(c.name)}</td><td>${Qinghe.money(c.minAmount)}</td><td>${Qinghe.money(c.discountAmount)}</td>
+          <td>${c.enabled ? "启用中" : "已停用"}</td>
+          <td><button class="ghost" data-coupon="${c.id}" data-enabled="${c.enabled}">${c.enabled ? "停用" : "启用"}</button></td>
+        </tr>`).join("")}</tbody></table></div>`;
+      root.querySelectorAll("[data-coupon]").forEach(btn => btn.onclick = async () => {
+        await Qinghe.post(`/api/admin/coupons/${btn.dataset.coupon}/toggle`, { enabled: btn.dataset.enabled !== "true" });
+        loadView("coupons");
+      });
+    }
+
+    async function renderCategories(root) {
+      const list = await Qinghe.get("/api/admin/categories");
+      document.getElementById("toolbar-actions").innerHTML = `<button class="btn" id="new-category">新增分类</button>`;
+      document.getElementById("new-category").onclick = () => editCategory();
+      root.innerHTML = `<div class="table-card"><table class="table">
+        <thead><tr><th>分类</th><th>说明</th><th>排序</th><th>状态</th><th></th></tr></thead>
+        <tbody>${list.map(c => `<tr>
+          <td>${Qinghe.escape(c.name)}</td><td>${Qinghe.escape(c.slogan || "-")}</td><td>${c.sortOrder}</td><td>${c.enabled ? "启用" : "停用"}</td>
+          <td><button class="ghost" data-cat="${c.id}">编辑</button></td>
+        </tr>`).join("")}</tbody></table></div>`;
+      root.querySelectorAll("[data-cat]").forEach(btn => btn.onclick = () => editCategory(list.find(c => c.id == btn.dataset.cat)));
+    }
+
+    function editCategory(category) {
+      const c = category || { sortOrder: 10, enabled: true };
+      openModal(category ? "编辑分类" : "新增分类", `<form class="form" id="category-form">
+        <label>名称<input name="name" required value="${Qinghe.escape(c.name || "")}" /></label>
+        <label>说明<input name="slogan" value="${Qinghe.escape(c.slogan || "")}" /></label>
+        <label>排序<input name="sortOrder" type="number" value="${c.sortOrder}" /></label>
+        <label>状态<select name="enabled"><option value="true" ${c.enabled !== false ? "selected" : ""}>启用</option><option value="false" ${c.enabled === false ? "selected" : ""}>停用</option></select></label>
+        <button class="btn" type="submit">保存</button>
+      </form>`);
+      document.getElementById("category-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const raw = Object.fromEntries(new FormData(e.target).entries());
+        const payload = { name: raw.name, slogan: raw.slogan, sortOrder: Number(raw.sortOrder), enabled: raw.enabled === "true" };
+        try {
+          if (category) await Qinghe.put("/api/admin/categories/" + category.id, payload);
+          else await Qinghe.post("/api/admin/categories", payload);
+          closeModal();
+          loadView("categories");
+        } catch (err) { Qinghe.toast(err.message); }
+      };
+    }
+
+    document.getElementById("admin-login-form").onsubmit = async (e) => {
+      e.preventDefault();
+      const payload = Object.fromEntries(new FormData(e.target).entries());
+      if (!payload.account.trim() || !payload.password) { Qinghe.toast("请填写管理员账号和密码"); return; }
+      try {
+        const user = await Qinghe.post("/api/auth/login", payload);
+        if (user.role !== "ADMIN") { Qinghe.toast("请使用管理员账号登录"); return; }
+        showApp();
+        loadView("dashboard");
+      } catch (err) { Qinghe.toast(err.message); }
+    };
+    document.querySelectorAll(".admin-side button[data-view]").forEach(btn => btn.onclick = () => loadView(btn.dataset.view));
+    document.getElementById("admin-logout").onclick = async () => { await Qinghe.post("/api/auth/logout"); showLogin(); };
+    document.getElementById("modal").onclick = (e) => { if (e.target.id === "modal") closeModal(); };
+
+    (async () => { if (await ensureAdmin()) loadView("dashboard"); })();
+  </script>
+</body>
+</html>

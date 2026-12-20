@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>购物车 · 青禾优选</title>
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <div id="site-header"></div>
+  <main class="wrap">
+    <div class="section-title"><div><h2>购物车</h2><p>改数量时会即时校验库存。</p></div></div>
+    <div id="cart-root"></div>
+  </main>
+  <div id="site-footer"></div>
+  <script src="/js/api.js"></script>
+  <script src="/js/store.js"></script>
+  <script>
+    function render(lines) {
+      const root = document.getElementById("cart-root");
+      if (!lines.length) {
+        root.innerHTML = `<div class="empty">购物车还是空的。<a href="/index.html">去挑选商品</a></div>`;
+        return;
+      }
+      const total = lines.reduce((sum, line) => sum + Number(line.amount), 0);
+      const blocked = lines.some(line => !line.stockEnough);
+      root.innerHTML = `<div class="table-card">
+        <table class="table">
+          <thead><tr><th>商品</th><th>单价</th><th>数量</th><th>小计</th><th></th></tr></thead>
+          <tbody>
+            ${lines.map(line => `<tr>
+              <td><div class="line-product">${Qinghe.cover(line, false)}<div><strong>${Qinghe.escape(line.name)}</strong><div class="hint">${line.stockEnough ? "库存 " + line.stock : "库存不足或已下架"}</div></div></div></td>
+              <td>${Qinghe.money(line.price)}</td>
+              <td><div class="qty"><button data-act="minus" data-id="${line.id}">-</button><input value="${line.quantity}" data-id="${line.id}" /><button data-act="plus" data-id="${line.id}">+</button></div></td>
+              <td>${Qinghe.money(line.amount)}</td>
+              <td><button class="danger" data-act="del" data-id="${line.id}">删除</button></td>
+            </tr>`).join("")}
+          </tbody>
+        </table>
+        <div class="order-foot" style="padding:12px 8px 4px;">
+          <div>商品合计 <strong class="price">${Qinghe.money(total)}</strong></div>
+          <a class="btn" href="${blocked ? "javascript:void(0)" : "/checkout.html"}" id="go-checkout">${blocked ? "请先处理库存不足商品" : "去结算"}</a>
+        </div>
+      </div>`;
+    }
+
+    async function refresh() {
+      const lines = await Qinghe.get("/api/cart");
+      render(lines);
+    }
+
+    (async () => {
+      await StoreApp.boot("cart");
+      if (!StoreApp.requireLogin()) return;
+      await refresh();
+      document.getElementById("cart-root").onclick = async (e) => {
+        const btn = e.target.closest("button");
+        if (!btn) return;
+        const id = btn.dataset.id;
+        const rowInput = document.querySelector(`input[data-id="${id}"]`);
+        try {
+          if (btn.dataset.act === "del") await Qinghe.del("/api/cart/" + id);
+          if (btn.dataset.act === "minus") await Qinghe.put("/api/cart/" + id, { quantity: Math.max(1, Number(rowInput.value) - 1) });
+          if (btn.dataset.act === "plus") await Qinghe.put("/api/cart/" + id, { quantity: Number(rowInput.value) + 1 });
+          await refresh();
+          await StoreApp.boot("cart");
+        } catch (err) { Qinghe.toast(err.message); }
+      };
+      document.getElementById("cart-root").onchange = async (e) => {
+        if (e.target.matches("input[data-id]")) {
+          try {
+            await Qinghe.put("/api/cart/" + e.target.dataset.id, { quantity: Number(e.target.value) });
+            await refresh();
+          } catch (err) { Qinghe.toast(err.message); await refresh(); }
+        }
+      };
+    })().catch(err => Qinghe.toast(err.message));
+  </script>
+</body>
+</html>

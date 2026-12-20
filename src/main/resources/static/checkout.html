@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>确认订单 · 青禾优选</title>
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <div id="site-header"></div>
+  <main class="wrap">
+    <div class="section-title"><div><h2>确认订单</h2><p>满 99 元包邮，否则运费 8 元。提交后库存立即锁定。</p></div></div>
+    <div class="checkout-grid">
+      <div class="panel">
+        <h3>收货信息</h3>
+        <form class="form" id="checkout-form" novalidate>
+          <label>收货人<input name="receiverName" required maxlength="20" placeholder="请填写收货人姓名" /></label>
+          <label>手机号<input name="receiverPhone" required maxlength="11" placeholder="11 位手机号" /></label>
+          <label>收货地址<textarea name="receiverAddress" required maxlength="120" rows="3" placeholder="省市区 + 街道门牌"></textarea></label>
+        </form>
+        <h3 style="margin-top:22px;">商品清单</h3>
+        <div id="checkout-items"></div>
+      </div>
+      <div class="panel">
+        <h3>优惠与金额</h3>
+        <div class="coupon-list" id="coupon-list"></div>
+        <div class="summary-row"><span>商品合计</span><span id="goods-amount">¥0.00</span></div>
+        <div class="summary-row"><span>优惠减免</span><span id="discount-amount">¥0.00</span></div>
+        <div class="summary-row"><span>运费</span><span id="freight-amount">¥0.00</span></div>
+        <div class="summary-row total"><span>应付金额</span><span id="pay-amount">¥0.00</span></div>
+        <button class="btn" id="submit-order" style="width:100%;margin-top:16px;">提交订单</button>
+        <p class="hint">提交后请在订单页完成模拟支付。未支付订单可取消并回补库存。</p>
+      </div>
+    </div>
+  </main>
+  <div id="site-footer"></div>
+  <script src="/js/api.js"></script>
+  <script src="/js/store.js"></script>
+  <script>
+    let couponId = null;
+
+    function fillPreview(preview) {
+      document.getElementById("checkout-items").innerHTML = preview.items.map(line =>
+        `<div class="line-product" style="margin:10px 0;">${Qinghe.cover(line, false)}<div><strong>${Qinghe.escape(line.name)}</strong><div class="hint">${Qinghe.money(line.price)} × ${line.quantity}</div></div></div>`
+      ).join("");
+      document.getElementById("goods-amount").textContent = Qinghe.money(preview.goodsAmount);
+      document.getElementById("discount-amount").textContent = "-" + Qinghe.money(preview.discountAmount);
+      document.getElementById("freight-amount").textContent = Number(preview.freightAmount) === 0 ? "包邮" : Qinghe.money(preview.freightAmount);
+      document.getElementById("pay-amount").textContent = Qinghe.money(preview.payAmount);
+      document.getElementById("coupon-list").innerHTML = `<div class="coupon ${couponId ? "" : "active"}" data-id="">不使用优惠券</div>` +
+        preview.coupons.map(c => `<div class="coupon ${c.usable ? "" : "disabled"} ${couponId == c.id ? "active" : ""}" data-id="${c.id}" data-usable="${c.usable}">
+          <strong>${Qinghe.escape(c.name)}</strong><div class="hint">满 ${Qinghe.money(c.minAmount)} 减 ${Qinghe.money(c.discountAmount)}${c.usable ? "" : " · 未满门槛"}</div>
+        </div>`).join("");
+    }
+
+    async function loadPreview() {
+      const url = couponId ? "/api/checkout/preview?couponId=" + couponId : "/api/checkout/preview";
+      fillPreview(await Qinghe.get(url));
+    }
+
+    (async () => {
+      await StoreApp.boot("cart");
+      if (!StoreApp.requireLogin()) return;
+      if (StoreApp.user.phone) {
+        document.querySelector("[name=receiverPhone]").value = StoreApp.user.phone;
+        document.querySelector("[name=receiverName]").value = StoreApp.user.nickname;
+      }
+      try { await loadPreview(); } catch (err) {
+        document.querySelector(".checkout-grid").innerHTML = `<div class="empty">${err.message}。<a href="/cart.html">返回购物车</a></div>`;
+        return;
+      }
+      document.getElementById("coupon-list").onclick = async (e) => {
+        const item = e.target.closest(".coupon");
+        if (!item || item.dataset.usable === "false") return;
+        couponId = item.dataset.id || null;
+        try { await loadPreview(); } catch (err) { Qinghe.toast(err.message); couponId = null; await loadPreview(); }
+      };
+      document.getElementById("submit-order").onclick = async () => {
+        const form = document.getElementById("checkout-form");
+        const payload = Object.fromEntries(new FormData(form).entries());
+        if (!payload.receiverName.trim()) { Qinghe.toast("请填写收货人"); return; }
+        if (!/^1\d{10}$/.test(payload.receiverPhone)) { Qinghe.toast("请输入正确的11位手机号"); return; }
+        if (!payload.receiverAddress.trim()) { Qinghe.toast("请填写收货地址"); return; }
+        payload.couponId = couponId;
+        try {
+          const order = await Qinghe.post("/api/checkout", payload);
+          location.href = "/orders.html?created=" + order.id;
+        } catch (err) { Qinghe.toast(err.message); }
+      };
+    })();
+  </script>
+</body>
+</html>

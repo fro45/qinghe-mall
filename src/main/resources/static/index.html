@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>青禾优选 · 田间到餐桌的日常好物</title>
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <div id="site-header"></div>
+  <main class="wrap">
+    <section class="hero">
+      <div class="hero-main">
+        <div class="eyebrow">青禾优选 · 社区零售</div>
+        <h1>把当季新鲜，<br>送到家门口。</h1>
+        <p>青禾优选做社区里的日常零售：鲜果、粮油、茶饮和家用好物。产地信息写清楚，价格也写清楚。</p>
+        <div class="hero-actions">
+          <a class="btn" href="#goods">去逛本周上新</a>
+          <a class="ghost" href="#featured">看看店长推荐</a>
+        </div>
+      </div>
+      <aside class="hero-side">
+        <h3>本店承诺</h3>
+        <div class="promise"><i>鲜</i><div><strong>坏果包赔</strong><div class="hint">签收后 24 小时内可申请售后</div></div></div>
+        <div class="promise"><i>邮</i><div><strong>满 99 包邮</strong><div class="hint">未满订单收取 8 元运费</div></div></div>
+        <div class="promise"><i>券</i><div><strong>满减优惠</strong><div class="hint">结算时可选用可用优惠券</div></div></div>
+        <div class="hero-gallery">
+          <img src="/img/products/blueberry.jpg" alt="云南高原蓝莓">
+          <img src="/img/products/apple.jpg" alt="烟台红富士苹果">
+          <img src="/img/products/orange.jpg" alt="赣南脐橙礼盒">
+          <img src="/img/products/pineapple.jpg" alt="海南金钻凤梨">
+        </div>
+      </aside>
+    </section>
+
+    <section>
+      <div class="section-title">
+        <div><h2>按分类逛</h2><p>从一日三餐到洗护清洁，按生活场景挑选。</p></div>
+      </div>
+      <div class="chips" id="category-chips"></div>
+    </section>
+
+    <section id="featured">
+      <div class="section-title">
+        <div><h2>店长推荐</h2><p>这几样回购最多，适合第一次来店里看看。</p></div>
+      </div>
+      <div class="grid" id="featured-grid"></div>
+    </section>
+
+    <section id="goods">
+      <div class="section-title">
+        <div><h2>在售商品</h2><p id="goods-hint">全部在售商品</p></div>
+      </div>
+      <div class="grid" id="goods-grid"></div>
+      <div class="empty" id="goods-empty" hidden>没有找到符合条件的商品，换个关键词或分类试试。</div>
+    </section>
+  </main>
+  <div id="site-footer"></div>
+  <script src="/js/api.js"></script>
+  <script src="/js/store.js"></script>
+  <script>
+    const state = { categoryId: null, keyword: Qinghe.qs("keyword") || "" };
+
+    function card(p) {
+      return `<article class="card">
+        <a href="/product.html?id=${p.id}">${Qinghe.cover(p, true)}</a>
+        <div class="card-body">
+          <h3><a href="/product.html?id=${p.id}">${Qinghe.escape(p.name)}</a></h3>
+          <p>${Qinghe.escape(p.subtitle || "")}</p>
+          <div class="price-row">
+            <div class="price">${Qinghe.money(p.price)}${p.originalPrice ? `<s>${Qinghe.money(p.originalPrice)}</s>` : ""}</div>
+            <span class="stock">${p.stock > 0 ? "库存 " + p.stock : "暂时缺货"}</span>
+          </div>
+        </div>
+      </article>`;
+    }
+
+    async function loadCategories() {
+      const list = await Qinghe.get("/api/categories");
+      const chips = document.getElementById("category-chips");
+      const allActive = !state.keyword && !state.categoryId;
+      chips.innerHTML = `<button class="chip ${allActive ? "active" : ""}" data-id="">全部</button>` +
+        list.map(c => `<button class="chip ${String(c.id) === String(state.categoryId) ? "active" : ""}" data-id="${c.id}">${Qinghe.escape(c.name)}</button>`).join("");
+      chips.onclick = (e) => {
+        const btn = e.target.closest(".chip");
+        if (!btn) return;
+        chips.querySelectorAll(".chip").forEach(el => el.classList.remove("active"));
+        btn.classList.add("active");
+        state.categoryId = btn.dataset.id || null;
+        state.keyword = "";
+        const searchInput = document.getElementById("search-input");
+        if (searchInput) searchInput.value = "";
+        loadGoods();
+      };
+    }
+
+    async function loadFeatured() {
+      const list = await Qinghe.get("/api/products?featured=true");
+      document.getElementById("featured-grid").innerHTML = list.map(card).join("");
+    }
+
+    function syncFeaturedVisibility() {
+      const featured = document.getElementById("featured");
+      const filtering = Boolean(state.keyword || state.categoryId);
+      featured.hidden = filtering;
+    }
+
+    async function loadGoods() {
+      const params = new URLSearchParams();
+      if (state.categoryId) params.set("categoryId", state.categoryId);
+      if (state.keyword) params.set("keyword", state.keyword);
+      const list = await Qinghe.get("/api/products?" + params.toString());
+      document.getElementById("goods-grid").innerHTML = list.map(card).join("");
+      document.getElementById("goods-empty").hidden = list.length > 0;
+      document.getElementById("goods-hint").textContent = state.keyword
+        ? `搜索“${state.keyword}”，共 ${list.length} 件`
+        : `共 ${list.length} 件在售商品`;
+      const chips = document.getElementById("category-chips");
+      if (chips && state.keyword) {
+        chips.querySelectorAll(".chip").forEach(el => el.classList.remove("active"));
+      }
+      syncFeaturedVisibility();
+    }
+
+    (async () => {
+      await StoreApp.boot("home");
+      if (state.keyword) document.getElementById("search-input").value = state.keyword;
+      await loadCategories();
+      await loadFeatured();
+      await loadGoods();
+    })().catch(err => Qinghe.toast(err.message));
+  </script>
+</body>
+</html>

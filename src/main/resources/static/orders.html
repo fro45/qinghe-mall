@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>我的订单 · 青禾优选</title>
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <div id="site-header"></div>
+  <main class="wrap">
+    <div class="section-title"><div><h2>我的订单</h2><p>待支付可模拟付款或取消；已发货后可确认收货。</p></div></div>
+    <div id="orders-root"></div>
+  </main>
+  <div id="site-footer"></div>
+  <script src="/js/api.js"></script>
+  <script src="/js/store.js"></script>
+  <script>
+    function actions(order) {
+      if (order.status === "PENDING_PAY") {
+        return `<button class="btn" data-act="pay" data-id="${order.id}">模拟支付</button>
+                <button class="ghost" data-act="cancel" data-id="${order.id}">取消订单</button>`;
+      }
+      if (order.status === "SHIPPED") {
+        return `<button class="btn" data-act="confirm" data-id="${order.id}">确认收货</button>`;
+      }
+      return "";
+    }
+
+    function render(orders) {
+      const root = document.getElementById("orders-root");
+      if (!orders.length) {
+        root.innerHTML = `<div class="empty">还没有订单。<a href="/index.html">去首页逛逛</a></div>`;
+        return;
+      }
+      root.innerHTML = orders.map(order => `<article class="panel order-card">
+        <div class="order-head">
+          <div>订单号 ${order.orderNo}<div class="hint">${order.createdAt.replace("T", " ").slice(0, 19)}</div></div>
+          <span class="status ${order.status}">${order.statusLabel}</span>
+        </div>
+        <div style="margin:12px 0;">${order.items.map(item => `<div class="line-product" style="margin:8px 0;">${Qinghe.cover(item, false)}<div>${Qinghe.escape(item.productName)}<div class="hint">${Qinghe.money(item.price)} × ${item.quantity}</div></div></div>`).join("")}</div>
+        <div class="hint">收货：${Qinghe.escape(order.receiverName)} ${Qinghe.escape(order.receiverPhone)} · ${Qinghe.escape(order.receiverAddress)}</div>
+        ${order.logisticsCompany ? `<div class="hint">物流：${Qinghe.escape(order.logisticsCompany)} ${Qinghe.escape(order.trackingNo || "")}</div>` : ""}
+        <div class="order-foot" style="margin-top:12px;">
+          <div>实付 <strong class="price">${Qinghe.money(order.payAmount)}</strong> <span class="hint">含运费 ${Qinghe.money(order.freightAmount)}${order.couponName ? " · " + order.couponName : ""}</span></div>
+          <div class="order-actions">${actions(order)}</div>
+        </div>
+      </article>`).join("");
+    }
+
+    async function refresh() {
+      render(await Qinghe.get("/api/orders"));
+    }
+
+    (async () => {
+      await StoreApp.boot("orders");
+      if (!StoreApp.requireLogin()) return;
+      if (Qinghe.qs("created")) Qinghe.toast("订单已提交，请尽快完成模拟支付");
+      await refresh();
+      document.getElementById("orders-root").onclick = async (e) => {
+        const btn = e.target.closest("button[data-act]");
+        if (!btn) return;
+        try {
+          await Qinghe.post(`/api/orders/${btn.dataset.id}/${btn.dataset.act === "pay" ? "pay" : btn.dataset.act}`);
+          Qinghe.toast(btn.dataset.act === "pay" ? "模拟支付成功" : "操作成功");
+          await refresh();
+        } catch (err) { Qinghe.toast(err.message); }
+      };
+    })().catch(err => Qinghe.toast(err.message));
+  </script>
+</body>
+</html>

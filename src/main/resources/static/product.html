@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>商品详情 · 青禾优选</title>
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <div id="site-header"></div>
+  <main class="wrap">
+    <div id="detail-root"></div>
+    <section class="related" id="related-root" hidden></section>
+  </main>
+  <div id="site-footer"></div>
+  <script src="/js/api.js"></script>
+  <script src="/js/store.js"></script>
+  <script>
+    (async () => {
+      await StoreApp.boot("goods");
+      const id = Qinghe.qs("id");
+      const root = document.getElementById("detail-root");
+      if (!id) {
+        root.innerHTML = `<div class="empty">未指定商品。<a href="/index.html">返回首页</a></div>`;
+        return;
+      }
+      try {
+        const p = await Qinghe.get("/api/products/" + id);
+        document.title = p.name + " · 青禾优选";
+        root.innerHTML = `<section class="detail">
+          ${Qinghe.cover(p, true)}
+          <div class="panel">
+            <div class="hint">${Qinghe.escape(p.categoryName)}</div>
+            <h1>${Qinghe.escape(p.name)}</h1>
+            <p class="meta">${Qinghe.escape(p.subtitle || "")}</p>
+            <div class="price">${Qinghe.money(p.price)}${p.originalPrice ? `<s>${Qinghe.money(p.originalPrice)}</s>` : ""}</div>
+            <p class="meta">规格：${Qinghe.escape(p.spec || "标准装")}<br>库存：${p.stock} 件<br>${p.stock <= 8 ? "库存不多，建议尽快下单。" : "现货充足，下单后尽快发出。"}</p>
+            <p>${Qinghe.escape(p.description || "")}</p>
+            <div class="service-list">
+              <div>满 99 元包邮，未满收取运费 8 元</div>
+              <div>生鲜签收后 24 小时内可申请售后</div>
+              <div>本站支付为模拟流程，下单后可在订单页完成付款</div>
+            </div>
+            <div style="display:flex;gap:12px;align-items:center;margin-top:18px;flex-wrap:wrap;">
+              <div class="qty">
+                <button type="button" id="minus">-</button>
+                <input id="qty" value="1" />
+                <button type="button" id="plus">+</button>
+              </div>
+              <button class="btn" id="add-cart" ${p.stock < 1 ? "disabled" : ""}>${p.stock < 1 ? "暂时缺货" : "加入购物车"}</button>
+              <a class="ghost" href="/cart.html">去购物车</a>
+            </div>
+          </div>
+        </section>`;
+        const relatedRoot = document.getElementById("related-root");
+        const related = (await Qinghe.get("/api/products?categoryId=" + p.categoryId))
+          .filter(item => item.id !== p.id)
+          .slice(0, 4);
+        if (related.length) {
+          relatedRoot.hidden = false;
+          relatedRoot.innerHTML = `<div class="section-title"><div><h2>同类商品</h2><p>同一分类里还可以看看这些。</p></div></div>
+            <div class="grid">${related.map(item => `<article class="card">
+              <a href="/product.html?id=${item.id}">${Qinghe.cover(item, true)}</a>
+              <div class="card-body">
+                <h3><a href="/product.html?id=${item.id}">${Qinghe.escape(item.name)}</a></h3>
+                <p>${Qinghe.escape(item.subtitle || "")}</p>
+                <div class="price-row"><div class="price">${Qinghe.money(item.price)}</div><span class="stock">${item.stock > 0 ? "库存 " + item.stock : "暂时缺货"}</span></div>
+              </div>
+            </article>`).join("")}</div>`;
+        }
+        const qty = document.getElementById("qty");
+        const clampQty = () => {
+          let n = parseInt(qty.value, 10);
+          if (!Number.isFinite(n) || n < 1) n = 1;
+          if (n > p.stock) n = Math.max(1, p.stock);
+          qty.value = n;
+          return n;
+        };
+        qty.addEventListener("change", clampQty);
+        document.getElementById("minus").onclick = () => { qty.value = Math.max(1, clampQty() - 1); };
+        document.getElementById("plus").onclick = () => { qty.value = Math.min(p.stock, clampQty() + 1); };
+        document.getElementById("add-cart").onclick = async () => {
+          if (!StoreApp.requireLogin()) return;
+          try {
+            await Qinghe.post("/api/cart", { productId: p.id, quantity: clampQty() });
+            Qinghe.toast("已加入购物车");
+            await StoreApp.boot("goods");
+          } catch (err) { Qinghe.toast(err.message); }
+        };
+      } catch (err) {
+        root.innerHTML = `<div class="empty">${err.message}。<a href="/index.html">返回首页</a></div>`;
+      }
+    })();
+  </script>
+</body>
+</html>
